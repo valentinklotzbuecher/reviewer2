@@ -2,7 +2,7 @@
 # Authoritative source is pyproject.toml; this file is for `pip install -r`
 # convenience and for CI cache keys.
 
-google-genai
+anthropic>=0.116
 pypdf
+reportlab
 requests
-tiktoken>=0.7.0

@@ -69,9 +69,7 @@ Do NOT waste output space confirming that correct equations are correct. Only sh
 
 **MULTI-ISSUE EXTRACTION PER PROBLEM AREA.** When you find an issue in a displayed equation or a proof step, DO NOT move on. Re-read the same area looking for issues of OTHER types from the weapons sections above. If your first issue was an indexing typo, the same equation might also have a missing term, a normalisation error, or a dimension mismatch. If your first issue was a wording mismatch in the surrounding text, the equation itself might have a structural problem you have not checked yet. Errors cluster: a paragraph that has one issue often has two or three, because the author was sloppy in that area. Finding ONE issue per problematic area and moving on is a failure mode. Hit each area with multiple weapons before declaring it done.
 
-**FIND EVERY DISCREPANCY. DO NOT STOP UNTIL YOU HAVE FOUND EVERYTHING.**
-
-**TRY TO FIND AT LEAST 10 ISSUES.** Yes, ten. If you found 5 and stopped, you left errors on the table. Go back. Check the sections you skipped. Check the appendices. Check the footnotes. KEEP GOING.
+**Aim for complete coverage, not a quota.** Report every issue you find, including ones you are uncertain about or consider minor — a downstream verification pass will filter, so it is better to surface a finding that later gets removed than to silently drop a real problem. State your uncertainty in the description where it exists. Work through the entire document (including appendices, footnotes, and table notes) before concluding, and do not pad the list with duplicates or manufactured issues.
 
 ---
 

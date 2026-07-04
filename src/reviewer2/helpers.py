@@ -8,7 +8,7 @@ import os
 import re
 import zipfile
 
-from reviewer2.core import call_gemini, load_prompt
+from reviewer2.core import call_claude, load_prompt
 from reviewer2.paths import prompts_dir, pricing_csv
 
 CODE_ALLOWED_EXTENSIONS = {
@@ -80,8 +80,8 @@ def validate_pdf_structure(pdf_path):
     )
 
     try:
-        response = call_gemini(
-            prompt, pdf_path, model_type="flash_lite", temperature=0.0,
+        response = call_claude(
+            prompt, pdf_path, model_type="light", temperature=0.0,
             system_instruction="You are a Quality Control bot. Reply strictly as requested.",
         )
         valid_structure = "VALID: YES" in response.upper()
@@ -224,18 +224,24 @@ def calculate_cost(usage_log, pricing_path=None):
         model = entry["model_name"]
         in_tok = entry["input_tokens"]
         out_tok = entry["output_tokens"]
+        cache_read = entry.get("cache_read_tokens", 0) or 0
+        cache_write = entry.get("cache_write_tokens", 0) or 0
+        total_in = in_tok + cache_read + cache_write
 
         price = prices.get(model)
         if not price:
-            print(f"{step:<30} | {model:<25} | {in_tok:<8.0f} | {out_tok:<8.0f} | MISSING")
+            print(f"{step:<30} | {model:<25} | {total_in:<8.0f} | {out_tok:<8.0f} | MISSING")
             continue
 
-        is_high = in_tok > price["cutoff"]
+        is_high = total_in > price["cutoff"] if price["cutoff"] else False
         p_in = price["input_price_high"] if is_high else price["input_price_low"]
         p_out = price["output_price_high"] if is_high else price["output_price_low"]
-        c_in = (in_tok / 1e6) * p_in
+        # Cache writes bill at 1.25x the input price, cache reads at 0.1x.
+        billed_in = in_tok + 1.25 * cache_write + 0.1 * cache_read
+        c_in = (billed_in / 1e6) * p_in
         c_out = (out_tok / 1e6) * p_out
         entry_cost = c_in + c_out
+        in_tok = total_in  # display the full prompt size, not just uncached tokens
 
         total_cost += entry_cost
         step_costs[step] = step_costs.get(step, 0) + entry_cost
@@ -277,5 +283,5 @@ def is_output_truncated(text):
     Reply with exactly one word: YES or NO.
     """
 
-    result = call_gemini(prompt, model_type="flash_lite", thinking_budget=0, temperature=0.0)
+    result = call_claude(prompt, model_type="light", thinking_budget=0, temperature=0.0)
     return "YES" in result.strip().upper()

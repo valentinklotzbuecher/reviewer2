@@ -105,9 +105,7 @@ SEVERITY: [CRITICAL | MAJOR | MINOR]
 DESCRIPTION: [A detailed description of the issue, including extensive quotes from the PDF where appropriate. **YOU MUST EXPLAIN YOUR LOGIC IN IDENTIFYING THIS AS AN ISSUE.**]
 CONTRIBUTIONS AFFECTED: [Identify the contributions affected by number and title and explain why the issue affects them.]
 
-**FIND EVERY LOGICAL ISSUE. DO NOT STOP UNTIL YOU HAVE FOUND EVERYTHING.**
-
-**TRY TO FIND AT LEAST 10 ISSUES**
+**Aim for complete coverage, not a quota.** Report every issue you find, including ones you are uncertain about or consider minor — a downstream verification pass will filter, so it is better to surface a finding that later gets removed than to silently drop a real problem. State your uncertainty in the description where it exists. Work through the entire document (including appendices, footnotes, and table notes) before concluding, and do not pad the list with duplicates or manufactured issues.
 
 ---
 

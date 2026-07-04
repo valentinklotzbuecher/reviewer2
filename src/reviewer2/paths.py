@@ -21,7 +21,7 @@ def prompts_dir() -> Path:
 
 
 def pricing_csv() -> Path:
-    """CSV mapping Gemini model → $/M-tokens. Override: ``REVIEWER2_PRICING_CSV``."""
+    """CSV mapping Claude model → $/M-tokens. Override: ``REVIEWER2_PRICING_CSV``."""
     override = os.environ.get("REVIEWER2_PRICING_CSV")
     if override:
         return Path(override)

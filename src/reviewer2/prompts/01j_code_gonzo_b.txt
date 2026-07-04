@@ -147,7 +147,7 @@ FILE: [Filename where the issue appears, if applicable]
 SEVERITY: [CRITICAL | MAJOR | MINOR]
 DESCRIPTION: [Precise description. Quote the code directly. Explain step-by-step what the code actually computes and why that is incorrect. Use the paper only to establish what was intended.]
 
-**FIND EVERY ISSUE. DO NOT STOP UNTIL YOU HAVE EXAMINED THE CODE THOROUGHLY.**
+**Aim for complete coverage, not a quota.** Report every issue you find, including ones you are uncertain about or consider minor — a downstream verification pass will filter, so it is better to surface a finding that later gets removed than to silently drop a real problem. State your uncertainty in the description where it exists. Work through the entire document (including appendices, footnotes, and table notes) before concluding, and do not pad the list with duplicates or manufactured issues.
 
 **AIM FOR AT LEAST 6 ISSUES.**
 

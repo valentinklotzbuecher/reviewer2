@@ -13,7 +13,7 @@ from pathlib import Path
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="reviewer2",
-        description="Adversarial peer review for academic PDFs, powered by Google Gemini.",
+        description="Adversarial peer review for academic PDFs, powered by Anthropic Claude.",
     )
     parser.add_argument("pdf", help="Path to the PDF to review.")
     parser.add_argument(
@@ -51,6 +51,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--citation", default="",
         help="Manual citation string, used only if metadata extraction fails to produce one.",
+    )
+    parser.add_argument(
+        "--profile", choices=["general", "clinical"], default="general",
+        help="Review profile. 'clinical' adds a clinical-statistics checklist to "
+             "the red-team stages (randomisation, estimands, ITT vs per-protocol, "
+             "multiplicity, missing data, ...) and writes the review from a "
+             "statistical analyst's perspective rather than a general reader's.",
     )
 
     parser.add_argument(
@@ -97,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: PDF not found: {pdf_path}", file=sys.stderr)
         return 2
 
-    _require_env("GEMINI_API_KEY", "for Gemini API access")
+    _require_env("ANTHROPIC_API_KEY", "for Anthropic API access")
     addons = resolve_addons(args)
     if addons["math"]:
         _require_env("MATHPIX_APP_ID", "for the --math add-on")
@@ -113,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
         work_dir = Path(tempfile.mkdtemp(prefix="reviewer2_"))
         cleanup_work_dir = not args.keep_work_dir
 
-    # Defer import to keep --help fast and avoid pulling in genai unnecessarily.
+    # Defer import to keep --help fast and avoid pulling in the SDK unnecessarily.
     from reviewer2.pipeline import PipelineError, run
 
     try:
@@ -127,6 +134,7 @@ def main(argv: list[str] | None = None) -> int:
             supp_pdfs=args.supp or None,
             code_dir=args.code_dir,
             citation=args.citation,
+            profile=args.profile,
             skip_size_check=args.skip_size_check,
         )
     except PipelineError as e:

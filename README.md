@@ -1,6 +1,6 @@
 # reviewer2
 
-Adversarial peer review for academic PDFs, powered by Google Gemini.
+Adversarial peer review for academic PDFs, powered by Anthropic Claude.
 
 `reviewer2` is the open-source pipeline behind the paid service at
 [isitcredible.com](https://isitcredible.com/). It produces a plain-text
@@ -14,14 +14,16 @@ Review*, explains the design and reports benchmark comparisons against five
 alternatives (15 wins, 4 ties, 1 loss across 20 pairings). It is in
 [`paper/yellatit.pdf`](paper/yellatit.pdf).
 
-**Version:** 1.0.1. The hosted service at isitcredible.com will continue to
-evolve past this snapshot; breaking changes here will bump the major version
-per semver.
+**Version:** 2.0.0. This major version ports the pipeline from Google Gemini
+to the Anthropic Claude API (a breaking change: new API key, new model
+configuration) and adds an optional clinical-research review profile. The
+hosted service at isitcredible.com will continue to evolve past this snapshot;
+breaking changes here bump the major version per semver.
 
 ## Requirements
 
 - Python 3.10+
-- A Google Gemini API key ([aistudio.google.com](https://aistudio.google.com/))
+- An Anthropic API key ([platform.claude.com](https://platform.claude.com/))
 - `qpdf` on `PATH`, for PDF preprocessing
 - (Optional) A Mathpix account, for the math-audit add-on
 
@@ -42,12 +44,12 @@ pip install -e .
 ## Quickstart
 
 ```bash
-export GEMINI_API_KEY=your_key_here
+export ANTHROPIC_API_KEY=your_key_here
 reviewer2 paper.pdf -o report.txt
 ```
 
-A default run takes 15 to 45 minutes and costs a few dollars in Gemini
-usage. It produces the core review plus the author-facing copyedit and
+A default run takes 15 to 45 minutes and costs some dollars in Anthropic API
+usage (see Cost below). It produces the core review plus the author-facing copyedit and
 editor's-note stages. The math and code audits are opt-in (see Add-ons).
 
 ## Input files
@@ -167,15 +169,18 @@ pipeline exists to tell them apart.
   **Copy-Editor** produce specific revision suggestions and catch language
   errors.
 
-The appendix of the accompanying paper lists every stage in execution order
-with the Gemini model assigned to each.
+The appendix of the accompanying paper lists every stage in execution order.
+In this port, each stage runs on one of three Claude tiers: light
+(`claude-haiku-4-5`) for metadata and glue stages, standard
+(`claude-sonnet-5`) for compilers and fact checks, and heavy
+(`claude-opus-4-8`) for the red team, assessment, and writing stages.
 
 ## Add-ons
 
 | Flag                 | Default | What it does                                                                                       | Extra cost |
 |----------------------|---------|----------------------------------------------------------------------------------------------------|------------|
-| `--math`             | off     | Math audit. Four stages re-derive key results, check text-to-equation consistency, audit the mathematical framework, and consolidate through an independent sober re-check on MathPix OCR text. Requires Mathpix OCR credentials. | Mathpix API + extra Gemini calls |
-| `--code-dir PATH`    | off     | Replication-code audit. Three agents examine the code (Divergence Hunter for claims-vs-code, Bug Hunter, Data Archaeologist), followed by a verification pass that tests each finding against the actual code. Pass a directory of source files to enable. | Several extra Gemini calls |
+| `--math`             | off     | Math audit. Four stages re-derive key results, check text-to-equation consistency, audit the mathematical framework, and consolidate through an independent sober re-check on MathPix OCR text. Requires Mathpix OCR credentials. | Mathpix API + extra Claude calls |
+| `--code-dir PATH`    | off     | Replication-code audit. Three agents examine the code (Divergence Hunter for claims-vs-code, Bug Hunter, Data Archaeologist), followed by a verification pass that tests each finding against the actual code. Pass a directory of source files to enable. | Several extra Claude calls |
 | `--no-copyedit`      | (on)    | Skip the copyedit stages (proofreading and specific revision suggestions).                         | — |
 | `--no-editor-note`   | (on)    | Skip the editor's-note stage (the Alchemist's revision advice).                                    | — |
 | `--base`             | off     | Disable every add-on. Produces the core review only.                                               | Cheapest run |
@@ -183,23 +188,46 @@ with the Gemini model assigned to each.
 Copyedit and editor's note share inputs and are coupled in this release:
 disabling either skips both.
 
+## Review profiles
+
+`--profile` selects the reviewing perspective. It does not change the pipeline
+structure or cost — only the prompts.
+
+- `general` (default): the original cross-disciplinary review, written for a
+  reader deciding whether to trust the paper.
+- `clinical`: for medical and clinical research. The red-team stages receive
+  an additional clinical-statistics checklist (randomisation and allocation
+  concealment, estimands, ITT vs per-protocol populations, participant-flow
+  reconciliation, multiplicity, outcome switching, missing-data handling,
+  survival-analysis assumptions, baseline-table plausibility, relative vs
+  absolute effects, subgroup fallacies, observational-study biases), and the
+  final review is written for an analyst — a statistician or evidence reviewer
+  asking "does the analysis hold up?" — rather than a general reader.
+
+```bash
+reviewer2 trial.pdf --profile clinical -o report.txt
+```
+
 ## Configuration
 
 Environment variables:
 
-| Variable                | Required           | Purpose                                                                 |
-|-------------------------|--------------------|-------------------------------------------------------------------------|
-| `GEMINI_API_KEY`        | yes                | Google Gemini API key.                                                  |
-| `GEMINI_MODEL_OVERRIDE` | no                 | Force all stages to a specific model (e.g. `gemini-3.1-flash-lite-preview` for cheap smoke runs). |
-| `MATHPIX_APP_ID`        | only with `--math` | Mathpix app ID.                                                         |
-| `MATHPIX_APP_KEY`       | only with `--math` | Mathpix app key.                                                        |
+| Variable                   | Required           | Purpose                                                                 |
+|----------------------------|--------------------|-------------------------------------------------------------------------|
+| `ANTHROPIC_API_KEY`        | yes                | Anthropic API key.                                                      |
+| `ANTHROPIC_MODEL_OVERRIDE` | no                 | Force all stages to one tier or model (e.g. `light` or `claude-haiku-4-5` for cheap smoke runs). |
+| `MATHPIX_APP_ID`           | only with `--math` | Mathpix app ID.                                                         |
+| `MATHPIX_APP_KEY`          | only with `--math` | Mathpix app key.                                                        |
 
 ## Cost
 
-A default run costs a few dollars in Gemini API usage. `--math` and
-`--code-dir` each add a few more. `GEMINI_MODEL_OVERRIDE` lets you run the
-whole pipeline for well under a dollar as a smoke test, but smaller models
-significantly degrade review quality on the harder stages.
+A default run costs more than the Gemini-based v1 did — the heavy stages run
+on Claude Opus. Prompt caching softens this substantially: the paper PDF is
+uploaded once and its processed prefix is reused across consecutive stages at
+roughly a tenth of the input price. `--math` and `--code-dir` each add more.
+`ANTHROPIC_MODEL_OVERRIDE=light` runs the whole pipeline on Haiku as a cheap
+smoke test, but small models significantly degrade review quality on the
+harder stages.
 
 ## License
 

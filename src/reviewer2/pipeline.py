@@ -132,6 +132,7 @@ def run(
     supp_pdfs: list[str | Path] | None = None,
     code_dir: str | Path | None = None,
     citation: str = "",
+    profile: str = "general",
     start_stage: float = 0.0,
     stop_stage: float = 100.0,
     max_retries: int = 1,
@@ -155,6 +156,9 @@ def run(
             Ignored if ``code`` is False.
         citation: Optional citation string to force-fill if metadata extraction
             fails to produce one.
+        profile: Review profile. ``"general"`` (default) or ``"clinical"`` —
+            the latter adds a clinical-statistics checklist to the red-team
+            stages and writes the review from an analyst's perspective.
         start_stage: Resume from this stage number (use ``0.0`` for a fresh run).
         stop_stage: Halt before this stage number (use ``100.0`` to run to end).
         max_retries: Per-stage retry budget on exception.
@@ -203,6 +207,7 @@ def run(
             supp_pdfs=supp_pdfs or [],
             code_dir=Path(code_dir).expanduser().resolve() if code_dir else None,
             citation=citation,
+            profile=profile,
             start_stage=start_stage,
             stop_stage=stop_stage,
             max_retries=max_retries,
@@ -237,6 +242,7 @@ def _run_inner(
     supp_pdfs: list,
     code_dir: Path | None,
     citation: str,
+    profile: str,
     start_stage: float,
     stop_stage: float,
     max_retries: int,
@@ -348,6 +354,12 @@ def _run_inner(
 
     if metadata_json.exists():
         metadata = json.loads(metadata_json.read_text(encoding="utf-8"))
+
+    # Review profile — the value passed in wins over any resumed metadata.
+    if metadata.get("profile") != profile:
+        metadata["profile"] = profile
+        if metadata_json.exists():
+            metadata_json.write_text(json.dumps(metadata, indent=2), encoding="utf-8")
 
     if start_stage <= 0.9 and stop_stage >= 0.9:
         _run_stage_with_retry(

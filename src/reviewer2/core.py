@@ -1,4 +1,4 @@
-"""Gemini API client with upload caching, retry logic, and PDF tools."""
+"""Anthropic (Claude) API client with upload caching, retry logic, and PDF tools."""
 
 from __future__ import annotations
 
@@ -13,43 +13,58 @@ from datetime import datetime
 
 from pathlib import Path
 
-from google import genai
-from google.genai import types
-from google.genai.types import HarmBlockThreshold, HarmCategory, SafetySetting
+import anthropic
 from pypdf import PdfReader, PdfWriter
 
 from reviewer2.paths import prompts_dir
 
-# Per-call usage records. Appended by call_gemini, consumed by helpers.calculate_cost.
+# Per-call usage records. Appended by call_claude, consumed by helpers.calculate_cost.
 USAGE_LOG: list[dict] = []
 
-# { local_file_path: uploaded_gemini_file_object }. Reset with cleanup_resources.
-_FILE_CACHE: dict[str, object] = {}
+# { local_file_path: anthropic_file_id }. Reset with cleanup_resources.
+_FILE_CACHE: dict[str, str] = {}
 
+# Model tiers. Stages ask for a tier; the tier decides cost/capability.
+#   light    — metadata extraction, sanity checks, formatting glue
+#   standard — compilers, extraction, fact checks
+#   heavy    — red team, assessment, reviewer, writer mode
 MODELS = {
-    "flash_lite": "gemini-2.5-flash-lite",
-    "flash_lite_3": "gemini-3.1-flash-lite-preview",
-    "flash_2_5": "gemini-2.5-flash",
-    "flash_3": "gemini-3-flash-preview",
-    "pro_2_5": "gemini-2.5-pro",
-    "pro_3": "gemini-3-pro-preview",
-    "pro_3_1": "gemini-3.1-pro-preview",
+    "light": "claude-haiku-4-5",
+    "standard": "claude-sonnet-5",
+    "heavy": "claude-opus-4-8",
 }
+
+# Files API beta — needed for uploading the PDF once and referencing it by id.
+_BETAS = ["files-api-2025-04-14"]
+
+# Effort is rejected by Haiku-tier models.
+_EFFORT_MODELS = ("claude-opus", "claude-sonnet-5", "claude-fable")
+
+_MAX_PAUSE_CONTINUATIONS = 5
+
+
+def _client() -> anthropic.Anthropic:
+    # The SDK resolves credentials itself (ANTHROPIC_API_KEY, auth token, or
+    # an `ant auth login` profile), so no explicit key handling here.
+    return anthropic.Anthropic(max_retries=3)
 
 
 def get_or_upload_file(client, file_path, force_upload=False):
-    """Upload a PDF to Gemini once per session; reuse the handle after that."""
+    """Upload a PDF to the Files API once per session; reuse the id after that."""
     global _FILE_CACHE
 
     if not force_upload and file_path in _FILE_CACHE:
         return _FILE_CACHE[file_path]
 
-    print(f"    ↳ 📤 Uploading NEW file to Gemini: {os.path.basename(file_path)}...")
+    print(f"    ↳ 📤 Uploading NEW file to Anthropic: {os.path.basename(file_path)}...")
     try:
-        uploaded_file = client.files.upload(file=file_path)
-        _FILE_CACHE[file_path] = uploaded_file
-        print(f"    ✓ Upload complete: {uploaded_file.name} (Cached)")
-        return uploaded_file
+        with open(file_path, "rb") as f:
+            uploaded = client.beta.files.upload(
+                file=(os.path.basename(file_path), f, "application/pdf"),
+            )
+        _FILE_CACHE[file_path] = uploaded.id
+        print(f"    ✓ Upload complete: {uploaded.id} (Cached)")
+        return uploaded.id
     except Exception as e:
         if file_path in _FILE_CACHE:
             del _FILE_CACHE[file_path]
@@ -62,20 +77,16 @@ def cleanup_resources():
     if not _FILE_CACHE:
         return
 
-    print("\n🧹 Cleaning up Gemini resources...")
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key:
-        return
-
+    print("\n🧹 Cleaning up Anthropic resources...")
     try:
-        client = genai.Client(api_key=api_key)
-        for _path, file_obj in list(_FILE_CACHE.items()):
+        client = _client()
+        for _path, file_id in list(_FILE_CACHE.items()):
             try:
-                client.files.delete(name=file_obj.name)
-                print(f"  ✓ Deleted remote file: {file_obj.name}")
+                client.beta.files.delete(file_id)
+                print(f"  ✓ Deleted remote file: {file_id}")
             except Exception as e:
                 if "404" not in str(e):
-                    print(f"  ⚠ Failed to delete {file_obj.name}: {e}")
+                    print(f"  ⚠ Failed to delete {file_id}: {e}")
         _FILE_CACHE.clear()
     except Exception as e:
         print(f"  ⚠ Cleanup initialization failed: {e}")
@@ -84,14 +95,25 @@ def cleanup_resources():
 atexit.register(cleanup_resources)
 
 
-def call_gemini(
+def _resolve_effort(thinking_level, thinking_budget):
+    """Map legacy thinking knobs onto the effort parameter."""
+    if thinking_level in ("low", "medium", "high"):
+        return thinking_level
+    if thinking_budget is None or thinking_budget == -1:
+        return "high"
+    if thinking_budget == 0:
+        return "low"
+    return "low" if thinking_budget <= 1000 else "medium"
+
+
+def call_claude(
     prompt=None,
     pdf_file_path=None,
-    model_type="flash_lite",
-    temperature=0.1,
+    model_type="light",
+    temperature=None,  # accepted for call-site compatibility; not sent
     thinking_level=None,
     thinking_budget=None,
-    media_resolution="MEDIA_RESOLUTION_MEDIUM",
+    media_resolution=None,  # Gemini-era knob; ignored
     system_instruction=None,
     max_retries=10,
     retry_forever_on_rate_limit=True,
@@ -99,213 +121,165 @@ def call_gemini(
     use_search=False,
     max_output_tokens=None,
 ):
-    """Call Gemini with retries, PDF caching, and structured thinking support.
+    """Call Claude with retries, PDF caching, and effort-mapped thinking.
 
-    ``GEMINI_MODEL_OVERRIDE`` in the environment forces every call to a single
-    model, useful for cheap smoke runs against Flash Lite.
+    ``ANTHROPIC_MODEL_OVERRIDE`` in the environment forces every call to a
+    single model, useful for cheap smoke runs against Haiku.
     """
-    api_key = os.getenv("GEMINI_API_KEY")
-    if not api_key:
-        raise ValueError("GEMINI_API_KEY not found in environment")
-
-    override = os.environ.get("GEMINI_MODEL_OVERRIDE")
+    override = os.environ.get("ANTHROPIC_MODEL_OVERRIDE")
     if override:
-        model_type = override
+        model_name = MODELS.get(override, override)
+    else:
+        model_name = MODELS.get(model_type)
+        if not model_name:
+            print(f"  ⚠  Warning: Unknown model_type '{model_type}', falling back to light")
+            model_name = MODELS["light"]
 
-    model_name = MODELS.get(model_type, model_type)
-    if not model_name:
-        print(f"  ⚠  Warning: Unknown model_type '{model_type}', falling back to flash_lite")
-        model_name = MODELS["flash_lite"]
+    client = _client()
 
-    http_options = types.HttpOptions(client_args={"timeout": None})
-    client = genai.Client(api_key=api_key, http_options=http_options)
+    effort = _resolve_effort(thinking_level, thinking_budget)
+    thinking_off = thinking_budget == 0
 
-    safety_settings = [
-        SafetySetting(category=HarmCategory.HARM_CATEGORY_HATE_SPEECH, threshold=HarmBlockThreshold.BLOCK_NONE),
-        SafetySetting(category=HarmCategory.HARM_CATEGORY_DANGEROUS_CONTENT, threshold=HarmBlockThreshold.BLOCK_NONE),
-        SafetySetting(category=HarmCategory.HARM_CATEGORY_SEXUALLY_EXPLICIT, threshold=HarmBlockThreshold.BLOCK_NONE),
-        SafetySetting(category=HarmCategory.HARM_CATEGORY_HARASSMENT, threshold=HarmBlockThreshold.BLOCK_NONE),
-    ]
+    request_kwargs: dict = {
+        "model": model_name,
+        "max_tokens": max_output_tokens or (8192 if model_name == MODELS["light"] else 32000),
+        "betas": _BETAS,
+    }
+    if system_instruction:
+        request_kwargs["system"] = system_instruction
 
-    thinking_cfg = None
-    model_supports_thinking = (
-        "pro" in model_type or "2.5" in model_type or "flash" in model_type or "3" in model_name
-    )
-    if model_supports_thinking:
-        if thinking_budget is not None:
-            thinking_cfg = types.ThinkingConfig(thinking_budget=int(thinking_budget))
-        elif thinking_level:
-            thinking_cfg = types.ThinkingConfig(thinking_level=thinking_level, include_thoughts=False)
+    if model_name.startswith(_EFFORT_MODELS):
+        request_kwargs["output_config"] = {"effort": effort}
+        if model_name.startswith("claude-opus"):
+            # Opus runs without thinking unless adaptive is set explicitly.
+            if not thinking_off:
+                request_kwargs["thinking"] = {"type": "adaptive"}
         else:
-            thinking_cfg = types.ThinkingConfig(thinking_budget=-1)
+            # Sonnet 5 defaults to adaptive when the field is omitted.
+            if thinking_off:
+                request_kwargs["thinking"] = {"type": "disabled"}
 
-    tools = None
     if use_search:
-        tools = [types.Tool(google_search=types.GoogleSearch())]
+        # Haiku only supports the basic search variant.
+        search_type = "web_search_20260209" if model_name.startswith(_EFFORT_MODELS) else "web_search_20250305"
+        request_kwargs["tools"] = [
+            {"type": search_type, "name": "web_search", "max_uses": 5}
+        ]
 
     attempt = 0
     base_delay = 5
     max_delay = 300
-    has_forced_reupload = False
 
     while True:
         attempt += 1
 
-        parts = []
+        content = []
         if pdf_file_path:
-            force = attempt > 1 and has_forced_reupload
             try:
-                current_uploaded_file = get_or_upload_file(client, pdf_file_path, force_upload=force)
-                has_forced_reupload = False
-                parts.append(types.Part.from_uri(
-                    file_uri=current_uploaded_file.uri,
-                    mime_type="application/pdf",
-                ))
+                file_id = get_or_upload_file(client, pdf_file_path)
+                content.append({
+                    "type": "document",
+                    "source": {"type": "file", "file_id": file_id},
+                    # The same PDF fronts nearly every stage: cache it so
+                    # later stages read the prefix at ~0.1x price.
+                    "cache_control": {"type": "ephemeral"},
+                })
             except Exception as e:
                 print(f"    ⚠  Upload failed inside retry loop: {e}")
                 time.sleep(5)
+                if attempt >= max_retries:
+                    raise
                 continue
 
         if prompt:
-            parts.append(types.Part.from_text(text=prompt))
+            content.append({"type": "text", "text": prompt})
 
-        contents = [types.Content(role="user", parts=parts)]
-
-        formatted_system_instruction = None
-        if system_instruction:
-            formatted_system_instruction = [types.Part.from_text(text=system_instruction)]
-
-        gen_config = types.GenerateContentConfig(
-            temperature=temperature,
-            system_instruction=formatted_system_instruction,
-            thinking_config=thinking_cfg,
-            media_resolution=media_resolution,
-            safety_settings=safety_settings,
-            tools=tools,
-            max_output_tokens=max_output_tokens,
-        )
+        messages = [{"role": "user", "content": content}]
 
         try:
-            response = client.models.generate_content(
-                model=model_name,
-                contents=contents,
-                config=gen_config,
-            )
+            text_parts: list[str] = []
+            continuations = 0
+            while True:
+                with client.beta.messages.stream(messages=messages, **request_kwargs) as stream:
+                    response = stream.get_final_message()
 
-            if response is None:
-                raise ValueError("API returned None response object")
+                usage = getattr(response, "usage", None)
+                if usage:
+                    USAGE_LOG.append({
+                        "model_name": model_name,
+                        "input_tokens": getattr(usage, "input_tokens", 0) or 0,
+                        "cache_read_tokens": getattr(usage, "cache_read_input_tokens", 0) or 0,
+                        "cache_write_tokens": getattr(usage, "cache_creation_input_tokens", 0) or 0,
+                        "output_tokens": getattr(usage, "output_tokens", 0) or 0,
+                        "timestamp": datetime.now().isoformat(),
+                        "step": step or "unknown",
+                    })
 
-            usage_meta = getattr(response, "usage_metadata", None)
-            if usage_meta:
-                p_tok = getattr(usage_meta, "prompt_token_count", 0) or 0
-                c_tok = getattr(usage_meta, "candidates_token_count", 0) or 0
-                t_tok = getattr(usage_meta, "thoughts_token_count", 0) or 0
-                USAGE_LOG.append({
-                    "model_name": model_name,
-                    "input_tokens": p_tok,
-                    "output_tokens": c_tok + t_tok,
-                    "thoughts_tokens": t_tok,
-                    "timestamp": datetime.now().isoformat(),
-                    "step": step or "unknown",
-                })
+                if response.stop_reason == "refusal":
+                    details = getattr(response, "stop_details", None)
+                    raise RuntimeError(f"FATAL: Request refused by model. Details: {details}")
 
-            try:
-                feedback = getattr(response, "prompt_feedback", None)
-                if feedback and getattr(feedback, "block_reason", None):
-                    error_msg = f"FATAL: Prompt blocked by filters: {feedback.block_reason}"
-                    print(f"    ❌ {error_msg}")
-                    raise RuntimeError(error_msg)
+                for block in response.content:
+                    if getattr(block, "type", None) == "text" and block.text:
+                        text_parts.append(block.text)
 
-                candidates = getattr(response, "candidates", []) or []
-                if not candidates:
-                    raise ValueError("No candidates returned (Possible Safety Block or Empty Response)")
+                # Server-side tools (web search) can pause the turn; resume it.
+                if response.stop_reason == "pause_turn":
+                    continuations += 1
+                    if continuations > _MAX_PAUSE_CONTINUATIONS:
+                        break
+                    messages = [
+                        messages[0],
+                        {"role": "assistant", "content": response.content},
+                    ]
+                    continue
+                break
 
-                first_cand = candidates[0]
-                finish_reason = str(getattr(first_cand, "finish_reason", "UNKNOWN"))
-                valid_reasons = ["STOP", "1", "FinishReason.STOP", "MAX_TOKENS", "2", "FinishReason.MAX_TOKENS"]
+            result = "".join(text_parts).strip()
+            if not result:
+                raise ValueError("API returned empty text")
+            return result
 
-                if finish_reason not in valid_reasons:
-                    safety_ratings = getattr(first_cand, "safety_ratings", "Unknown")
-                    error_msg = f"FATAL: Generation stopped. Reason: {finish_reason}. Ratings: {safety_ratings}"
-                    print(f"    ❌ {error_msg}")
-                    raise RuntimeError(error_msg)
-
-                if thinking_cfg:
-                    final_text = []
-                    content = getattr(first_cand, "content", None)
-                    parts = getattr(content, "parts", None)
-                    if parts is None:
-                        if "MAX_TOKENS" in str(finish_reason):
-                            raise ValueError(f"FATAL: Model hit MAX_TOKENS and returned no content. (Finish Reason: {finish_reason})")
-                        raise ValueError(f"API returned malformed content: 'parts' is None (Finish Reason: {finish_reason})")
-                    for part in parts:
-                        if part.text and not getattr(part, "thought", False):
-                            final_text.append(part.text)
-                    result = "".join(final_text).strip()
-                else:
-                    if hasattr(response, "text") and response.text:
-                        result = response.text
-                    else:
-                        content = getattr(first_cand, "content", None)
-                        parts = getattr(content, "parts", None)
-                        if parts and len(parts) > 0:
-                            result = parts[0].text
-                        else:
-                            raise ValueError("Standard model returned no text parts.")
-
-                if not result or not result.strip():
-                    raise ValueError("API returned empty string")
-                return result
-
-            except Exception as e:
-                if "FATAL" in str(e):
-                    raise
-                if "API returned malformed content" in str(e):
-                    raise
-                raise ValueError(f"Failed to extract text from response: {e}")
-
+        except anthropic.RateLimitError as e:
+            delay = min(base_delay * (2 ** (attempt - 1)), max_delay)
+            print(f"    ↳ Rate Limited (429) on attempt {attempt}. Waiting {delay}s...")
+            time.sleep(delay)
+            if not retry_forever_on_rate_limit and attempt >= max_retries:
+                raise RuntimeError(f"Rate limit exceeded after {attempt} attempts: {e}")
+            continue
+        except anthropic.APIStatusError as e:
+            if e.status_code >= 500:
+                delay = min(base_delay * (2 ** (attempt - 1)), max_delay)
+                print(f"    ⚠  Server Error {e.status_code} (Attempt {attempt}). Waiting {delay}s...")
+                time.sleep(delay)
+                if attempt >= max_retries:
+                    raise RuntimeError(f"Server error after {attempt} attempts: {e}")
+                continue
+            if e.status_code == 404 and pdf_file_path and pdf_file_path in _FILE_CACHE:
+                # Remote file expired or was deleted: re-upload and retry.
+                print("    ⚠  Remote file not found (404). Forcing re-upload on next attempt.")
+                del _FILE_CACHE[pdf_file_path]
+                if attempt >= max_retries:
+                    raise RuntimeError(f"File access failed after {attempt} attempts: {e}")
+                time.sleep(2)
+                continue
+            raise
+        except anthropic.APIConnectionError as e:
+            delay = min(base_delay * (2 ** (attempt - 1)), max_delay)
+            print(f"    ⚠  Network Error (Attempt {attempt}/{max_retries}). Retrying in {delay}s...")
+            time.sleep(delay)
+            if attempt >= max_retries:
+                raise RuntimeError(f"Connection failed after {attempt} attempts: {e}")
+            continue
         except Exception as e:
             err_str = str(e)
-
             if "FATAL" in err_str:
                 raise
-            if "'NoneType' object is not iterable" in err_str:
-                print("    ✗ FATAL ERROR: Malformed API response (NoneType iterable). Stopping.")
-                raise
-
-            if "403" in err_str and ("access the File" in err_str or "PERMISSION_DENIED" in err_str):
-                print("    ⚠  File Permission/Access Error (403). Forcing re-upload on next attempt.")
-                has_forced_reupload = True
-                if pdf_file_path and pdf_file_path in _FILE_CACHE:
-                    del _FILE_CACHE[pdf_file_path]
-                time.sleep(2)
-                if attempt >= max_retries:
-                    raise RuntimeError(f"File access failed after {attempt} attempts: {err_str}")
-                continue
-
-            delay = min(base_delay * (2 ** (attempt - 1)), max_delay)
-
-            if "429" in err_str:
-                print(f"    ↳ Rate Limited (429) on attempt {attempt}. Waiting {delay}s...")
-                time.sleep(delay)
-                if not retry_forever_on_rate_limit and attempt >= max_retries:
-                    raise RuntimeError(f"Rate limit exceeded after {attempt} attempts: {err_str}")
-                continue
-            elif "Server disconnected" in err_str or "RemoteProtocolError" in err_str:
-                print(f"    ⚠  Network Timeout (Attempt {attempt}/{max_retries}). Retrying in {delay}s...")
-                time.sleep(delay)
-            elif "500" in err_str or "503" in err_str or "502" in err_str:
-                print(f"    ⚠  Server Error (Attempt {attempt}). Waiting {delay}s...")
-                time.sleep(delay)
-                if not retry_forever_on_rate_limit and attempt >= max_retries:
-                    raise RuntimeError(f"Server error after {attempt} attempts: {err_str}")
-                continue
-            else:
-                print(f"    ⚠  API Error (Attempt {attempt}/{max_retries}): {err_str[:200]}")
-                time.sleep(min(delay, 30))
-
+            delay = min(base_delay * (2 ** (attempt - 1)), 30)
+            print(f"    ⚠  API Error (Attempt {attempt}/{max_retries}): {err_str[:200]}")
+            time.sleep(delay)
             if attempt >= max_retries:
-                raise RuntimeError(f"Gemini API call failed after {attempt} attempts. Last error: {err_str}")
+                raise RuntimeError(f"Claude API call failed after {attempt} attempts. Last error: {err_str}")
 
 
 def save_output(content, filename, output_dir):
@@ -460,5 +434,3 @@ def merge_pdfs_python(main_pdf, supplement_source, output_dir=None):
         os.remove(output_path)
     shutil.move(temp_path, output_path)
     return output_path, page_info
-
-

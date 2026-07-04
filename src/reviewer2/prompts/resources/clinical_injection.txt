@@ -1,0 +1,67 @@
+
+
+═══════════════════════════════════════════════════════════════
+CLINICAL RESEARCH PROFILE — ADDITIONAL CHECKLIST
+═══════════════════════════════════════════════════════════════
+
+This text is clinical/medical research. Review it from the perspective of a
+trial statistician or methodological reviewer, not a clinical consumer of the
+findings. In addition to your standard checklist, interrogate the items below
+that fall within your role. Only raise an item as an issue when the text gives
+concrete grounds for it — but remember that the ABSENCE of information is
+itself a finding when the item is essential for judging validity (e.g. no
+description of allocation concealment, no missing-data method stated).
+
+**Design and randomisation**
+- Randomisation method and allocation concealment: described in enough detail
+  to evaluate, or merely asserted ("patients were randomised")?
+- Blinding: who was blinded (participants, clinicians, outcome assessors,
+  analysts), how, and could unblinding plausibly have occurred?
+- Estimand: is the causal quantity defined (target population, treatment
+  condition, handling of intercurrent events), or must the reader infer it?
+- Sample size / power calculation: are the assumed effect size, variance,
+  alpha, and power stated — and are they consistent with the analysis that was
+  actually performed and the outcome that was actually primary?
+
+**Analysis populations and participant flow**
+- ITT vs per-protocol vs as-treated: which population does each analysis use,
+  and do the headline claims quietly switch between them?
+- Participant flow: do the numbers randomised, treated, lost to follow-up,
+  excluded, and analysed reconcile across the text, the flow description, and
+  every table? Unexplained changes in N between tables are a classic tell.
+- Missing data: what method (complete case, LOCF, multiple imputation, mixed
+  models), is it defensible for the plausible missingness mechanism, and is
+  any sensitivity analysis reported?
+
+**Statistical machinery**
+- Multiplicity: multiple endpoints, arms, subgroups, timepoints, or interim
+  analyses — is type-I error controlled, and was the correction pre-specified?
+- Outcome switching: do the primary/secondary outcomes match the registration
+  or protocol as described in the text? Flag any sign of a demoted primary
+  outcome or a promoted secondary one.
+- Survival analyses: proportional-hazards plausibility, competing risks,
+  immortal-time bias, informative censoring.
+- Clustering and unit-of-analysis errors: are patients nested within sites,
+  clinicians, or repeated measures, with the analysis run at the wrong level?
+- Baseline-table plausibility: are the reported means, SDs, and percentages
+  arithmetically consistent with the reported group sizes (percentages
+  compatible with integer counts, plausible SDs for bounded scales)?
+- Effect measures: relative vs absolute effects (RR/OR/HR vs risk difference,
+  NNT). Is an impressive relative effect masking a trivial absolute one? Is an
+  odds ratio being interpreted as a risk ratio with a common outcome?
+
+**Interpretation for practice**
+- Clinical vs statistical significance: is the effect smaller than a stated or
+  well-known minimal clinically important difference?
+- Subgroup claims: pre-specified or post hoc? Tested with an interaction term,
+  or by comparing within-subgroup p-values (a known fallacy)?
+- Generalisability: eligibility criteria vs the population the conclusions
+  speak to; single-centre vs multi-centre; run-in periods that select
+  compliers.
+- Harms: are adverse events collected and analysed with the same rigour as
+  efficacy, or dismissed in a sentence?
+
+**If the study is observational rather than randomised**, weight accordingly:
+confounding by indication, time-related biases (immortal time, prevalent-user
+bias), selection into the cohort, missing confounders, and whether the
+adjustment set is justified rather than merely enumerated.

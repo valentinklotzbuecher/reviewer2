@@ -69,9 +69,7 @@ Do NOT waste output space confirming that correct things are correct. Only show 
 
 **EVERY SECTION ABOVE IS A WEAPON. USE THEM ALL.** Do not fixate on one type of error. If you have found three variable drift issues and zero conditioning errors, GO BACK AND CHECK THE CONDITIONING. If you have found three boundary cases and zero convergence issues, GO BACK AND CHECK THE CONVERGENCE. The sections are there because errors hide in ALL of them.
 
-**FIND EVERY INCONSISTENCY. DO NOT STOP UNTIL YOU HAVE FOUND EVERYTHING.**
-
-**TRY TO FIND AT LEAST 10 ISSUES.** Yes, ten. If you found 5 and stopped, you left errors on the table. Go back. Check the sections you skipped. Check the supplements. Check the discussion contributions. KEEP GOING.
+**Aim for complete coverage, not a quota.** Report every issue you find, including ones you are uncertain about or consider minor — a downstream verification pass will filter, so it is better to surface a finding that later gets removed than to silently drop a real problem. State your uncertainty in the description where it exists. Work through the entire document (including appendices, footnotes, and table notes) before concluding, and do not pad the list with duplicates or manufactured issues.
 
 ---
 

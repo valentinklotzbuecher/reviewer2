@@ -3,8 +3,9 @@
 ## Running the pipeline from Claude Code
 
 **Before invoking `reviewer2` on a real paper, confirm with the user.** A
-default run takes 15–45 minutes and costs a few dollars in Gemini API
-usage. That is not a routine command to fire off autonomously.
+default run takes 15–45 minutes and costs real money in Anthropic API
+usage (the heavy stages run on Opus). That is not a routine command to
+fire off autonomously.
 
 Entry point:
 
@@ -12,8 +13,8 @@ Entry point:
 reviewer2 paper.pdf -o report.txt
 ```
 
-Requires `GEMINI_API_KEY` in the environment and `qpdf` on `PATH`. Install
-for development with `pip install -e .` from the repo root.
+Requires `ANTHROPIC_API_KEY` in the environment and `qpdf` on `PATH`.
+Install for development with `pip install -e .` from the repo root.
 
 Because runs are long, start them with `run_in_background: true` rather
 than foreground. Outputs stream to the working directory (default: a temp
@@ -22,8 +23,13 @@ dir, override with `--work-dir`); the run is resumable by pointing
 
 Flags worth knowing: `--math` needs `MATHPIX_APP_ID` and
 `MATHPIX_APP_KEY`; `--code-dir PATH` enables the replication-code audit;
+`--profile clinical` switches to the clinical-statistics review profile
+(analyst-facing review + clinical checklist in the red-team stages);
 `--base` disables all add-ons for the cheapest real run; the 500-page
 volume circuit breaker is overridden with `--skip-size-check`.
+`ANTHROPIC_MODEL_OVERRIDE=light` forces every stage onto Haiku for cheap
+smoke runs of the plumbing (review quality degrades badly — never use it
+for a real review).
 
 ## Versioning
 
